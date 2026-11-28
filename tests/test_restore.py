@@ -171,7 +171,11 @@ class RestoreTests(unittest.TestCase):
             # The candidate database remains in place rather than being
             # replaced while Asterisk may still be using the restored config.
             self.assertNotEqual(target.read_bytes(), b"original bytes")
-            self.assertNotIn(("start", "tomos-sipserver-api.service"), events)
+            # API was started earlier in the restore sequence; after the
+            # failed rollback stop, no previously stopped service is restarted.
+            rollback_stop = events.index(("stop", "asterisk.service"), events.index(("start", "asterisk.service")) + 1)
+            self.assertFalse(any(action == "start" for action, _ in events[rollback_stop + 1:]))
+            self.assertIn(("stop", "tomos-sipserver-api.service"), events)
 
 
 if __name__ == "__main__":
