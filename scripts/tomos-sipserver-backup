@@ -144,7 +144,7 @@ def verify_archive(archive: Path) -> dict:
                 raise ValueError("Backup manifest exceeds the size limit")
             by_name[name] = member
 
-        if set(by_name) < {"manifest.json", "payload"}:
+        if not {"manifest.json", "payload"}.issubset(by_name):
             raise ValueError("Backup manifest or payload directory is missing")
         manifest_member = by_name["manifest.json"]
         manifest_stream = bundle.extractfile(manifest_member)
