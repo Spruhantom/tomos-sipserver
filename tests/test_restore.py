@@ -119,5 +119,60 @@ class RestoreTests(unittest.TestCase):
             self.assertLess(asterisk_start, rollback_stop)
             self.assertLess(rollback_stop, rollback_restart)
 
+    def test_service_stop_failure_aborts_before_any_file_is_modified(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "root"; root.mkdir()
+            target = root / "var/lib/tomos-sipserver/extensions.db"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"original bytes")
+            archive = self._backup(Path(temp))
+            events = []
+
+            def control(action, service):
+                events.append((action, service))
+                if action == "is-active":
+                    return service == "asterisk.service"
+                if action == "stop" and service == "asterisk.service":
+                    raise RuntimeError("simulated stop failure")
+                return True
+
+            with self.assertRaisesRegex(RuntimeError, "simulated stop failure"):
+                restore.restore_archive(archive, root=root, service_control=control,
+                                        validator=lambda _root: None)
+
+            self.assertEqual(target.read_bytes(), b"original bytes")
+            self.assertNotIn(("start", "asterisk.service"), events)
+
+    def test_failed_rollback_stop_does_not_overwrite_files_under_running_service(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "root"; root.mkdir()
+            target = root / "var/lib/tomos-sipserver/extensions.db"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"original bytes")
+            archive = self._backup(Path(temp))
+            events = []
+
+            def control(action, service):
+                events.append((action, service))
+                if action == "is-active":
+                    return True
+                if action == "start" and service == "tomos-sipserver.service":
+                    raise RuntimeError("simulated later start failure")
+                if action == "stop" and service == "asterisk.service" and (
+                    ("start", "asterisk.service") in events
+                ):
+                    raise RuntimeError("simulated rollback stop failure")
+                return True
+
+            with self.assertRaisesRegex(RuntimeError, "rollback actions also failed"):
+                restore.restore_archive(archive, root=root, service_control=control,
+                                        validator=lambda _root: None)
+
+            # The candidate database remains in place rather than being
+            # replaced while Asterisk may still be using the restored config.
+            self.assertNotEqual(target.read_bytes(), b"original bytes")
+            self.assertNotIn(("start", "tomos-sipserver-api.service"), events)
+
+
 if __name__ == "__main__":
     unittest.main()
