@@ -20,9 +20,9 @@ verify_archive = BACKUP.verify_archive
 
 class BackupArchiveTests(unittest.TestCase):
     def _archive(self, path: Path, payload: bytes, digest: str | None = None,
-                 extra_member: str | None = None):
+                 extra_member: str | None = None, manifest_override: dict | None = None):
         checksum = digest or hashlib.sha256(payload).hexdigest()
-        manifest = {"format": 1, "created_at": "test", "files": [
+        manifest = manifest_override or {"format": 1, "created_at": "test", "files": [
             {"name": "pjsip.conf", "sha256": checksum, "size": len(payload)}
         ]}
         with tarfile.open(path, "w:gz") as archive:
@@ -50,6 +50,45 @@ class BackupArchiveTests(unittest.TestCase):
             archive = Path(directory) / "backup.tar.gz"
             self._archive(archive, b"not the same", "0" * 64)
             with self.assertRaises(ValueError):
+                verify_archive(archive)
+
+
+    def test_manifest_rejects_boolean_size_even_though_bool_is_an_int(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "backup.tar.gz"
+            manifest = {"format": 1, "created_at": "test", "files": [
+                {"name": "pjsip.conf", "sha256": hashlib.sha256(b"safe").hexdigest(), "size": True}
+            ]}
+            self._archive(archive, b"safe", manifest_override=manifest)
+            with self.assertRaisesRegex(ValueError, "invalid payload size"):
+                verify_archive(archive)
+
+    def test_manifest_rejects_non_sha256_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "backup.tar.gz"
+            manifest = {"format": 1, "created_at": "test", "files": [
+                {"name": "pjsip.conf", "sha256": "not-a-digest", "size": 4}
+            ]}
+            self._archive(archive, b"safe", manifest_override=manifest)
+            with self.assertRaisesRegex(ValueError, "invalid SHA-256"):
+                verify_archive(archive)
+
+    def test_manifest_rejects_unexpected_entry_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "backup.tar.gz"
+            manifest = {"format": 1, "created_at": "test", "files": [
+                {"name": "pjsip.conf", "sha256": hashlib.sha256(b"safe").hexdigest(),
+                 "size": 4, "restore_to": "/tmp/attacker"}
+            ]}
+            self._archive(archive, b"safe", manifest_override=manifest)
+            with self.assertRaisesRegex(ValueError, "Invalid backup manifest entry"):
+                verify_archive(archive)
+
+    def test_archive_rejects_undeclared_orphan_payload_member(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "backup.tar.gz"
+            self._archive(archive, b"safe", extra_member="payload/cdr.db")
+            with self.assertRaisesRegex(ValueError, "undeclared payload"):
                 verify_archive(archive)
 
     def test_path_traversal_member_is_rejected(self):
