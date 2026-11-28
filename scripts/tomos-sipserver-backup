@@ -105,65 +105,108 @@ def build_archive(destination: Path) -> Path:
 
 
 def verify_archive(archive: Path) -> dict:
-    if not archive.is_file() or archive.is_symlink():
+    """Validate archive structure and contents without trusting tar metadata."""
+    max_member_size = 1024 * 1024 * 1024
+    max_total_size = 2 * 1024 * 1024 * 1024
+    max_manifest_size = 1024 * 1024
+    if archive.is_symlink() or not archive.is_file():
         raise ValueError("Backup archive must be a regular file")
-    with tarfile.open(archive, "r:gz") as bundle:
-        members = bundle.getmembers()
-        if len(members) > len(FILES) + 3:
-            raise ValueError("Backup archive contains too many members")
-        by_name = {}
-        allowed_payload = set(FILES) | {"cdr.db"}
-        for member in members:
-            name = member.name
-            if chr(92) in name:
-                raise ValueError("Backup archive contains an unsafe path")
-            path = PurePosixPath(name)
-            if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
-                raise ValueError("Backup archive contains an unsafe path")
-            if name in by_name:
-                raise ValueError("Backup archive contains duplicate paths")
-            if name not in {"manifest.json", "payload"} and not (
-                name.startswith("payload/") and name[8:] in allowed_payload
-            ):
-                raise ValueError("Archive contains an unexpected path")
-            if name == "payload":
-                if not member.isdir():
-                    raise ValueError("Backup payload directory is invalid")
-            elif not member.isfile():
-                raise ValueError("Backup archive contains a non-regular member")
-            if member.size > 1024 * 1024 * 1024:
-                raise ValueError("Backup archive member exceeds the size limit")
-            by_name[name] = member
+    try:
+        with tarfile.open(archive, "r:gz") as bundle:
+            members = bundle.getmembers()
+            if len(members) > len(FILES) + 3:
+                raise ValueError("Backup archive contains too many members")
+            by_name = {}
+            allowed_payload = set(FILES) | {"cdr.db"}
+            total_size = 0
+            for member in members:
+                name = member.name
+                if chr(92) in name:
+                    raise ValueError("Backup archive contains an unsafe path")
+                path = PurePosixPath(name)
+                if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+                    raise ValueError("Backup archive contains an unsafe path")
+                if name in by_name:
+                    raise ValueError("Backup archive contains duplicate paths")
+                if name not in {"manifest.json", "payload"} and not (
+                    name.startswith("payload/") and name[8:] in allowed_payload
+                ):
+                    raise ValueError("Archive contains an unexpected path")
+                if name == "payload":
+                    if not member.isdir() or member.size != 0:
+                        raise ValueError("Backup payload directory is invalid")
+                else:
+                    if not member.isfile() or getattr(member, "sparse", None):
+                        raise ValueError("Backup archive contains a non-regular member")
+                    if name == "manifest.json" and member.size > max_manifest_size:
+                        raise ValueError("Backup manifest exceeds the size limit")
+                    if name.startswith("payload/") and member.size > max_member_size:
+                        raise ValueError("Backup archive member exceeds the size limit")
+                    total_size += member.size
+                    if total_size > max_total_size:
+                        raise ValueError("Backup archive exceeds the total size limit")
+                by_name[name] = member
 
-        manifest_member = by_name.get("manifest.json")
-        if manifest_member is None:
-            raise ValueError("Backup manifest is missing")
-        manifest = json.load(bundle.extractfile(manifest_member))
-        if manifest.get("format") != 1 or not isinstance(manifest.get("files"), list):
-            raise ValueError("Unsupported backup format")
-        declared = set()
-        for entry in manifest["files"]:
-            if not isinstance(entry, dict):
-                raise ValueError("Invalid backup manifest entry")
-            name = entry.get("name")
-            if name not in allowed_payload or name in declared:
-                raise ValueError("Backup contains an unexpected or duplicate filename")
-            declared.add(name)
-            member = by_name.get(f"payload/{name}")
-            if member is None:
-                raise ValueError(f"Backup payload missing: {name}")
-            stream = bundle.extractfile(member)
-            digest = hashlib.sha256()
-            size = 0
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-                size += len(chunk)
-            if digest.hexdigest() != entry.get("sha256") or size != entry.get("size"):
-                raise ValueError(f"Checksum mismatch: {name}")
-        actual_payload = {name[8:] for name in by_name if name.startswith("payload/")}
-        if actual_payload != declared:
-            raise ValueError("Backup contains undeclared payload files")
-        return manifest
+            manifest_member = by_name.get("manifest.json")
+            if manifest_member is None or "payload" not in by_name:
+                raise ValueError("Backup manifest or payload directory is missing")
+            manifest_stream = bundle.extractfile(manifest_member)
+            if manifest_stream is None:
+                raise ValueError("Backup manifest could not be read")
+            raw_manifest = manifest_stream.read(max_manifest_size + 1)
+            if len(raw_manifest) > max_manifest_size:
+                raise ValueError("Backup manifest exceeds the size limit")
+            try:
+                manifest = json.loads(raw_manifest)
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise ValueError("Backup manifest is invalid JSON") from error
+            if not isinstance(manifest, dict) or manifest.get("format") != 1:
+                raise ValueError("Unsupported backup format")
+            entries = manifest.get("files")
+            if not isinstance(entries, list) or not entries:
+                raise ValueError("Backup manifest file list is invalid")
+
+            declared = set()
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    raise ValueError("Invalid backup manifest entry")
+                name = entry.get("name")
+                digest = entry.get("sha256")
+                size = entry.get("size")
+                if not isinstance(name, str) or name not in allowed_payload or name in declared:
+                    raise ValueError("Backup contains an unexpected or duplicate filename")
+                if (not isinstance(size, int) or isinstance(size, bool) or
+                        size < 0 or size > max_member_size):
+                    raise ValueError("Backup manifest contains an invalid file size")
+                if (not isinstance(digest, str) or len(digest) != 64 or
+                        any(char not in "0123456789abcdef" for char in digest)):
+                    raise ValueError("Backup manifest contains an invalid SHA-256 digest")
+                declared.add(name)
+                member = by_name.get(f"payload/{name}")
+                if member is None or member.size != size:
+                    raise ValueError(f"Backup payload missing or size mismatch: {name}")
+                stream = bundle.extractfile(member)
+                if stream is None:
+                    raise ValueError(f"Backup payload could not be read: {name}")
+                calculated = hashlib.sha256()
+                actual_size = 0
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    calculated.update(chunk)
+                    actual_size += len(chunk)
+                    if actual_size > max_member_size:
+                        raise ValueError("Backup archive member exceeds the size limit")
+                if calculated.hexdigest() != digest or actual_size != size:
+                    raise ValueError(f"Checksum mismatch: {name}")
+
+            actual_payload = {name[8:] for name in by_name if name.startswith("payload/")}
+            expected_members = {"manifest.json", "payload"} | {
+                f"payload/{name}" for name in declared
+            }
+            if actual_payload != declared or set(by_name) != expected_members:
+                raise ValueError("Backup contains undeclared or unexpected archive members")
+            return manifest
+    except (tarfile.TarError, OSError, EOFError) as error:
+        raise ValueError("Backup archive is corrupt or unreadable") from error
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
