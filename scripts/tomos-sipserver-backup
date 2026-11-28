@@ -105,8 +105,13 @@ def build_archive(destination: Path) -> Path:
 
 
 def verify_archive(archive: Path) -> dict:
-    if not archive.is_file() or archive.is_symlink():
+    """Validate archive structure, resource bounds, manifest and every payload."""
+    if archive.is_symlink() or not archive.is_file():
         raise ValueError("Backup archive must be a regular file")
+
+    max_member_size = 1024 * 1024 * 1024
+    max_total_size = 4 * 1024 * 1024 * 1024
+    max_manifest_size = 1024 * 1024
     with tarfile.open(archive, "r:gz") as bundle:
         members = bundle.getmembers()
         if len(members) > len(FILES) + 3:
@@ -115,7 +120,7 @@ def verify_archive(archive: Path) -> dict:
         allowed_payload = set(FILES) | {"cdr.db"}
         for member in members:
             name = member.name
-            if chr(92) in name:
+            if not isinstance(name, str) or chr(92) in name:
                 raise ValueError("Backup archive contains an unsafe path")
             path = PurePosixPath(name)
             if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
@@ -126,43 +131,78 @@ def verify_archive(archive: Path) -> dict:
                 name.startswith("payload/") and name[8:] in allowed_payload
             ):
                 raise ValueError("Archive contains an unexpected path")
+            if member.pax_headers:
+                raise ValueError("Backup archive contains unsupported extended metadata")
             if name == "payload":
                 if not member.isdir():
                     raise ValueError("Backup payload directory is invalid")
             elif not member.isfile():
                 raise ValueError("Backup archive contains a non-regular member")
-            if member.size > 1024 * 1024 * 1024:
+            if member.size < 0 or member.size > max_member_size:
                 raise ValueError("Backup archive member exceeds the size limit")
+            if name == "manifest.json" and member.size > max_manifest_size:
+                raise ValueError("Backup manifest exceeds the size limit")
             by_name[name] = member
 
-        manifest_member = by_name.get("manifest.json")
-        if manifest_member is None:
-            raise ValueError("Backup manifest is missing")
-        manifest = json.load(bundle.extractfile(manifest_member))
-        if manifest.get("format") != 1 or not isinstance(manifest.get("files"), list):
+        if set(by_name) < {"manifest.json", "payload"}:
+            raise ValueError("Backup manifest or payload directory is missing")
+        manifest_member = by_name["manifest.json"]
+        manifest_stream = bundle.extractfile(manifest_member)
+        if manifest_stream is None:
+            raise ValueError("Backup manifest cannot be read")
+        try:
+            manifest = json.load(manifest_stream)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ValueError("Backup manifest is not valid JSON") from error
+        if not isinstance(manifest, dict) or manifest.get("format") != 1:
             raise ValueError("Unsupported backup format")
+        entries = manifest.get("files")
+        if not isinstance(entries, list) or not entries:
+            raise ValueError("Backup manifest file list is invalid")
+
         declared = set()
-        for entry in manifest["files"]:
-            if not isinstance(entry, dict):
+        total_size = 0
+        for entry in entries:
+            if not isinstance(entry, dict) or set(entry) != {"name", "sha256", "size"}:
                 raise ValueError("Invalid backup manifest entry")
-            name = entry.get("name")
-            if name not in allowed_payload or name in declared:
+            name = entry["name"]
+            digest_value = entry["sha256"]
+            size_value = entry["size"]
+            if not isinstance(name, str) or name not in allowed_payload or name in declared:
                 raise ValueError("Backup contains an unexpected or duplicate filename")
+            if not isinstance(digest_value, str) or len(digest_value) != 64 or any(
+                char not in "0123456789abcdef" for char in digest_value
+            ):
+                raise ValueError("Backup manifest contains an invalid SHA-256 digest")
+            if isinstance(size_value, bool) or not isinstance(size_value, int) or not 0 <= size_value <= max_member_size:
+                raise ValueError("Backup manifest contains an invalid payload size")
+            total_size += size_value
+            if total_size > max_total_size:
+                raise ValueError("Backup archive exceeds the total uncompressed size limit")
             declared.add(name)
             member = by_name.get(f"payload/{name}")
-            if member is None:
-                raise ValueError(f"Backup payload missing: {name}")
+            if member is None or member.size != size_value:
+                raise ValueError(f"Backup payload missing or size mismatch: {name}")
             stream = bundle.extractfile(member)
+            if stream is None:
+                raise ValueError(f"Backup payload cannot be read: {name}")
             digest = hashlib.sha256()
-            size = 0
+            actual_size = 0
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                actual_size += len(chunk)
+                if actual_size > size_value:
+                    raise ValueError(f"Backup payload exceeds declared size: {name}")
                 digest.update(chunk)
-                size += len(chunk)
-            if digest.hexdigest() != entry.get("sha256") or size != entry.get("size"):
+            if digest.hexdigest() != digest_value or actual_size != size_value:
                 raise ValueError(f"Checksum mismatch: {name}")
+
         actual_payload = {name[8:] for name in by_name if name.startswith("payload/")}
         if actual_payload != declared:
             raise ValueError("Backup contains undeclared payload files")
+        if set(by_name) != {"manifest.json", "payload"} | {
+            f"payload/{name}" for name in declared
+        }:
+            raise ValueError("Backup archive contains unexpected members")
         return manifest
 
 def main() -> int:
