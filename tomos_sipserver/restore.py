@@ -143,6 +143,7 @@ def restore_archive(archive: Path, root: Path = Path("/"), service_control=None,
     was_active = {}
     stopped = []
     started = []
+    modified = []
     try:
         for service in SERVICES:
             was_active[service] = bool(control("is-active", service))
@@ -153,6 +154,9 @@ def restore_archive(archive: Path, root: Path = Path("/"), service_control=None,
         for name, data in staged.items():
             path = paths[name]
             owner, group, mode = TARGETS[name][1:4]
+            # Record the target before writing: a failed write may have
+            # changed the file partially and therefore still needs rollback.
+            modified.append(name)
             if root == Path("/"):
                 _atomic_write(path, data, owner, group, mode)
             else:
@@ -175,30 +179,36 @@ def restore_archive(archive: Path, root: Path = Path("/"), service_control=None,
         # A service may already be running against the restored files when a
         # later validation/start step fails. Stop those services before
         # reverting files, otherwise Asterisk can keep the failed config live.
+        rollback_blocked = False
         for service in reversed(started):
             try:
                 control("stop", service)
             except Exception as error:
                 rollback_errors.append(type(error).__name__)
-        for name, (data, mode) in previous.items():
-            path = paths[name]
-            try:
-                if data is None:
-                    path.unlink(missing_ok=True)
-                elif root == Path("/"):
-                    owner, group, target_mode = TARGETS[name][1:4]
-                    _atomic_write(path, data, owner, group, mode if mode is not None else target_mode)
-                else:
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(data)
-                    os.chmod(path, mode if mode is not None else 0o600)
-            except Exception as error:
-                rollback_errors.append(type(error).__name__)
-        for service in stopped:
-            try:
-                control("start", service)
-            except Exception as error:
-                rollback_errors.append(type(error).__name__)
+                rollback_blocked = True
+        # Never replace configuration files while a service may still be
+        # running against the failed candidate configuration.
+        if not rollback_blocked:
+            for name in reversed(modified):
+                data, mode = previous[name]
+                path = paths[name]
+                try:
+                    if data is None:
+                        path.unlink(missing_ok=True)
+                    elif root == Path("/"):
+                        owner, group, target_mode = TARGETS[name][1:4]
+                        _atomic_write(path, data, owner, group, mode if mode is not None else target_mode)
+                    else:
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(data)
+                        os.chmod(path, mode if mode is not None else 0o600)
+                except Exception as error:
+                    rollback_errors.append(type(error).__name__)
+            for service in stopped:
+                try:
+                    control("start", service)
+                except Exception as error:
+                    rollback_errors.append(type(error).__name__)
         if rollback_errors:
             raise RuntimeError("Restore failed and one or more rollback actions also failed") from None
         raise
