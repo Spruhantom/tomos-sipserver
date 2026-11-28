@@ -38,6 +38,39 @@ def _verify_archive(archive: Path) -> dict:
     return module.verify_archive(archive)
 
 
+
+def _assert_safe_target(path: Path, root: Path) -> None:
+    """Reject symlink traversal and non-regular restore targets."""
+    root = Path(os.path.abspath(root))
+    if root.is_symlink():
+        raise ValueError("Restore root must not be a symlink")
+    try:
+        root_mode = root.lstat().st_mode
+    except FileNotFoundError:
+        raise ValueError("Restore root does not exist") from None
+    import stat
+    if not stat.S_ISDIR(root_mode):
+        raise ValueError("Restore root must be a directory")
+    relative = path.relative_to(root)
+    current = root
+    for part in relative.parts[:-1]:
+        current = current / part
+        try:
+            mode = current.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(mode):
+            raise ValueError("Restore target path contains a symlink")
+        if not stat.S_ISDIR(mode):
+            raise ValueError("Restore target parent is not a directory")
+    try:
+        target_mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(target_mode) or not stat.S_ISREG(target_mode):
+        raise ValueError("Restore target must be a regular file, not a symlink or special file")
+
+
 def _sqlite_ok(data: bytes) -> None:
     with tempfile.NamedTemporaryFile() as handle:
         handle.write(data)
@@ -125,8 +158,10 @@ def restore_archive(archive: Path, root: Path = Path("/"), service_control=None,
     if "extensions.db" not in staged:
         raise ValueError("Backup does not contain the TomOS extension database")
     paths = {name: root / TARGETS[name][0].lstrip("/") for name in staged}
-    previous = {name: (path.read_bytes() if path.is_file() else None,
-                       path.stat().st_mode & 0o777 if path.is_file() else None)
+    for path in paths.values():
+        _assert_safe_target(path, root)
+    previous = {name: (path.read_bytes() if path.exists() else None,
+                       path.stat().st_mode & 0o777 if path.exists() else None)
                 for name, path in paths.items()}
     control = service_control or _systemctl
     validate = validator or _validate_live
