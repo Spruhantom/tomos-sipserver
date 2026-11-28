@@ -30,6 +30,9 @@ class BackupArchiveTests(unittest.TestCase):
             info = tarfile.TarInfo("manifest.json")
             info.size = len(raw)
             archive.addfile(info, io.BytesIO(raw))
+            info = tarfile.TarInfo("payload")
+            info.type = tarfile.DIRTYPE
+            archive.addfile(info)
             info = tarfile.TarInfo("payload/pjsip.conf")
             info.size = len(payload)
             archive.addfile(info, io.BytesIO(payload))
