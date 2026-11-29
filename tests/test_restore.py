@@ -230,5 +230,28 @@ class RestoreTests(unittest.TestCase):
             self.assertTrue(all(action == "is-active" for action, _ in events))
 
 
+    def test_restore_stages_payload_without_reading_entire_files_into_memory(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "root"
+            root.mkdir()
+            archive = self._backup(Path(temp))
+            events = []
+
+            def control(action, service):
+                events.append((action, service))
+                return False if action == "is-active" else True
+
+            # The restore path must use bounded streaming, not Path.read_bytes().
+            with patch.object(Path, "read_bytes", side_effect=AssertionError(
+                    "restore must not load whole files into memory")):
+                result = restore.restore_archive(
+                    archive, root=root, service_control=control,
+                    validator=lambda _root: None
+                )
+            self.assertEqual(result["restored"], ["extensions.db"])
+            self.assertTrue((root / "var/lib/tomos-sipserver/extensions.db").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()
