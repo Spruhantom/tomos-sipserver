@@ -340,7 +340,7 @@ if __name__ == "__main__":
                     raise OSError(errno.ENOSPC, "simulated disk full")
                 return real_open(path, mode, *args, **kwargs)
             with patch.object(Path, "open", fail_staged_write):
-                with self.assertRaises(errno.errorcode[errno.ENOSPC] and OSError):
+                with self.assertRaises(OSError):
                     restore.restore_archive(archive, root=root, service_control=control,
                                             validator=lambda _root: None)
             self.assertEqual(target.read_bytes(), b"original bytes")
