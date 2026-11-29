@@ -42,8 +42,14 @@ if [[ -r /dev/tty && -w /dev/tty ]]; then
   read -r -p "TomOS administrator username [${ADMIN_USERNAME}]: " entered_username </dev/tty
   ADMIN_USERNAME="${entered_username:-$ADMIN_USERNAME}"
   if [[ -z "${TOMOS_ADMIN_PASSWORD:-}" ]]; then
-    read -r -s -p "TomOS administrator password (leave blank to keep existing): " entered_password </dev/tty
-    printf '\n' > /dev/tty
+    if [[ -z "$EXISTING_ADMIN_PASSWORD" ]]; then
+      read -r -s -p "Set a new TomOS administrator password (24-128 characters): " entered_password </dev/tty
+      printf '\n' > /dev/tty
+      [[ -n "$entered_password" ]] || die "A new administrator password is required for an interactive first install."
+    else
+      read -r -s -p "New administrator password (leave blank to keep existing): " entered_password </dev/tty
+      printf '\n' > /dev/tty
+    fi
     if [[ -n "$entered_password" ]]; then
       read -r -s -p "Confirm administrator password: " confirmed_password </dev/tty
       printf '\n' > /dev/tty
