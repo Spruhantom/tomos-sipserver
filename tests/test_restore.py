@@ -207,5 +207,28 @@ class RestoreTests(unittest.TestCase):
             self.assertIn(("stop", "tomos-sipserver-api.service"), events)
 
 
+    def test_restore_preserves_inactive_services_without_live_asterisk_validation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "root"
+            root.mkdir()
+            archive = self._backup(Path(temp))
+            events = []
+
+            def control(action, service):
+                events.append((action, service))
+                return False if action == "is-active" else True
+
+            def should_not_validate(_root):
+                raise AssertionError("live validation must not run when Asterisk was inactive")
+
+            result = restore.restore_archive(
+                archive, root=root, service_control=control, validator=should_not_validate
+            )
+
+            self.assertEqual(result["restored"], ["extensions.db"])
+            self.assertFalse(any(action in {"stop", "start"} for action, _ in events))
+            self.assertTrue(all(action == "is-active" for action, _ in events))
+
+
 if __name__ == "__main__":
     unittest.main()
