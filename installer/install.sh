@@ -43,7 +43,7 @@ if [[ -r /dev/tty && -w /dev/tty ]]; then
   ADMIN_USERNAME="${entered_username:-$ADMIN_USERNAME}"
   if [[ -z "${TOMOS_ADMIN_PASSWORD:-}" ]]; then
     if [[ -z "$EXISTING_ADMIN_PASSWORD" ]]; then
-      read -r -s -p "Set a new TomOS administrator password (24-128 characters): " entered_password </dev/tty
+      read -r -s -p "Set a new TomOS administrator password (12-128 characters): " entered_password </dev/tty
       printf '\n' > /dev/tty
       [[ -n "$entered_password" ]] || die "A new administrator password is required for an interactive first install."
     else
@@ -67,7 +67,7 @@ if [[ -z "$ADMIN_PASSWORD" ]]; then
   ADMIN_PASSWORD="$(openssl rand -hex 24)"
   log "No interactive terminal or supplied administrator password; generated a secure password."
 fi
-[[ "$ADMIN_PASSWORD" =~ ^[A-Za-z0-9._~-]{24,128}$ ]] || die "Administrator password must be 24-128 characters using letters, numbers, dot, underscore, tilde or hyphen."
+[[ "$ADMIN_PASSWORD" =~ ^[A-Za-z0-9._~-]{12,128}$ ]] || die "Administrator password must be 12-128 characters using letters, numbers, dot, underscore, tilde or hyphen."
 
 log "Installing Asterisk and API dependencies."
 apt-get update
