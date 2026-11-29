@@ -11,18 +11,22 @@ The Debian 13 Asterisk foundation passes CI; CI now also builds and integration-
 **Quick install — one command** on a clean Debian 13 host:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Spruhantom/tomos-sipserver/main/install.sh | sudo bash
+bash -o pipefail -c 'd=$(mktemp -d); trap "rm -rf \"$d\"" EXIT; curl -fsSL https://github.com/Spruhantom/tomos-sipserver/archive/refs/heads/main.tar.gz | tar -xz -C "$d" --strip-components=1; sudo "$d/install.sh"'
 ```
 
-Alternatively, clone the repository and run the installer locally:
+This downloads the complete `main` branch source archive, extracts it to a temporary directory and runs the installer from the complete checkout. The temporary directory is removed when the command exits.
+
+For a review-first installation, clone the repository and inspect the scripts before running them:
 
 ```bash
-git clone https://github.com/Spruhantom/tomos-sipserver.git
+git clone --depth 1 https://github.com/Spruhantom/tomos-sipserver.git
 cd tomos-sipserver
+less install.sh
+less installer/install.sh
 sudo ./install.sh
 ```
 
-The one-line command downloads the current installer from the repository's `main` branch and runs it with root privileges. Review the installer before running it, and use a clean Debian 13 machine or VM.
+Read the full [installation guide](docs/INSTALLATION.md) before deploying. Use a clean Debian 13 machine or VM; the installer requires root privileges and builds Asterisk from source.
 
 The installer builds the pinned Asterisk 22.12.0 LTS source release because Debian 13 stable does not currently publish the Asterisk PBX package. It verifies the source archive against the SHA-256 digest published with the official Asterisk 22.12.0 GitHub release before compiling.
 
