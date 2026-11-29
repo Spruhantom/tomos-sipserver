@@ -198,7 +198,9 @@ def restore_archive(archive: Path, root: Path = Path("/"), service_control=None,
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
                 os.chmod(path, mode)
-        validate(root)
+        # The live Asterisk CLI cannot validate configuration while the
+        # service is stopped. Validate only after restarting it, and leave
+        # intentionally inactive services inactive.
         if "asterisk.service" in stopped:
             control("start", "asterisk.service")
             started.append("asterisk.service")
