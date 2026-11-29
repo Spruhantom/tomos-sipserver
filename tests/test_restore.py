@@ -316,5 +316,110 @@ class RestoreTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b"original bytes")
 
 
+    def test_staging_disk_full_aborts_before_services_or_live_files_change(self):
+        import errno
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "root"
+            root.mkdir()
+            target = root / "var/lib/tomos-sipserver/extensions.db"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"original bytes")
+            archive = self._backup(Path(temp))
+            events = []
+            def control(action, service):
+                events.append((action, service))
+                return action == "is-active"
+            real_open = Path.open
+            def fail_staged_write(path, mode="r", *args, **kwargs):
+                if path.parent.name == "staged" and mode == "xb":
+                    raise OSError(errno.ENOSPC, "simulated disk full")
+                return real_open(path, mode, *args, **kwargs)
+            with patch.object(Path, "open", fail_staged_write):
+                with self.assertRaises(OSError):
+                    restore.restore_archive(archive, root=root, service_control=control,
+                                            validator=lambda _root: None)
+            self.assertEqual(target.read_bytes(), b"original bytes")
+            self.assertFalse(any(action in {"stop", "start"} for action, _ in events))
+
+    def test_rollback_snapshot_disk_full_aborts_before_services_stop(self):
+        import errno
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "root"
+            root.mkdir()
+            target = root / "var/lib/tomos-sipserver/extensions.db"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"original bytes")
+            archive = self._backup(Path(temp))
+            events = []
+            def control(action, service):
+                events.append((action, service))
+                return action == "is-active"
+            with patch.object(restore, "_safe_snapshot",
+                              side_effect=OSError(errno.ENOSPC, "simulated snapshot disk full")):
+                with self.assertRaises(OSError):
+                    restore.restore_archive(archive, root=root, service_control=control,
+                                            validator=lambda _root: None)
+            self.assertEqual(target.read_bytes(), b"original bytes")
+            self.assertFalse(any(action in {"stop", "start"} for action, _ in events))
+
+    def test_atomic_install_write_failure_keeps_old_target_and_cleans_temp_file(self):
+        import errno
+        from unittest.mock import patch
+        import shutil
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "root"
+            root.mkdir()
+            parent = root / "var/lib/tomos-sipserver"
+            parent.mkdir(parents=True)
+            target = parent / "extensions.db"
+            target.write_bytes(b"original bytes")
+            source = Path(temp) / "candidate"
+            source.write_bytes(b"candidate bytes")
+            def partial_then_full(source_stream, destination_stream, length=0):
+                destination_stream.write(b"partial")
+                raise OSError(errno.ENOSPC, "simulated disk full during install")
+            with patch.object(shutil, "copyfileobj", side_effect=partial_then_full):
+                with self.assertRaises(OSError):
+                    restore._safe_atomic_copy(
+                        root, Path("var/lib/tomos-sipserver/extensions.db"),
+                        source, None, None, 0o600
+                    )
+            self.assertEqual(target.read_bytes(), b"original bytes")
+            self.assertEqual(list(parent.iterdir()), [target])
+
+
+    def test_restore_temporary_workdir_is_cleaned_after_staging_failure(self):
+        from unittest.mock import patch
+        real_temporary_directory = tempfile.TemporaryDirectory
+        workdirs = []
+        class TrackingTemporaryDirectory:
+            def __init__(self, *args, **kwargs):
+                self._inner = real_temporary_directory(*args, **kwargs)
+                self.name = self._inner.name
+                workdirs.append(Path(self.name))
+            def __enter__(self):
+                return self._inner.__enter__()
+            def __exit__(self, *args):
+                return self._inner.__exit__(*args)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "root"
+            root.mkdir()
+            archive = self._backup(Path(temp))
+            with patch.object(restore.tempfile, "TemporaryDirectory",
+                              TrackingTemporaryDirectory):
+                with patch.object(restore, "_safe_snapshot",
+                                  side_effect=OSError("simulated snapshot failure")):
+                    with self.assertRaisesRegex(OSError, "simulated snapshot failure"):
+                        restore.restore_archive(
+                            archive, root=root,
+                            service_control=lambda action, _service: action == "is-active",
+                            validator=lambda _root: None
+                        )
+            self.assertEqual(len(workdirs), 1)
+            self.assertFalse(workdirs[0].exists())
+
+
 if __name__ == "__main__":
     unittest.main()
