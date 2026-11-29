@@ -253,5 +253,68 @@ class RestoreTests(unittest.TestCase):
             self.assertTrue((root / "var/lib/tomos-sipserver/extensions.db").is_file())
 
 
+    def test_descriptor_relative_restore_rejects_symlinked_parent(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "root"
+            root.mkdir()
+            outside = Path(temp) / "outside"
+            outside.mkdir()
+            (root / "var").symlink_to(outside, target_is_directory=True)
+            source = Path(temp) / "candidate"
+            source.write_bytes(b"candidate")
+            with self.assertRaises(OSError):
+                restore._safe_atomic_copy(
+                    root, Path("var/lib/tomos-sipserver/extensions.db"),
+                    source, None, None, 0o600
+                )
+            self.assertEqual(list(outside.iterdir()), [])
+
+    def test_descriptor_relative_restore_rejects_symlink_leaf(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "root"
+            root.mkdir()
+            outside = Path(temp) / "outside"
+            outside.write_bytes(b"must remain unchanged")
+            target_parent = root / "var/lib/tomos-sipserver"
+            target_parent.mkdir(parents=True)
+            (target_parent / "extensions.db").symlink_to(outside)
+            source = Path(temp) / "candidate"
+            source.write_bytes(b"candidate")
+            with self.assertRaisesRegex(ValueError, "regular file"):
+                restore._safe_atomic_copy(
+                    root, Path("var/lib/tomos-sipserver/extensions.db"),
+                    source, None, None, 0o600
+                )
+            self.assertEqual(outside.read_bytes(), b"must remain unchanged")
+
+    def test_rollback_restores_file_after_atomic_install_failure(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "root"
+            root.mkdir()
+            target = root / "var/lib/tomos-sipserver/extensions.db"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"original bytes")
+            archive = self._backup(Path(temp))
+            control = lambda action, _service: action == "is-active"
+            real_copy = restore._safe_atomic_copy
+            calls = {"count": 0}
+
+            def fail_second_install(root_arg, relative, source, owner, group, mode):
+                calls["count"] += 1
+                if calls["count"] == 1:
+                    raise OSError("simulated install failure")
+                return real_copy(root_arg, relative, source, owner, group, mode)
+
+            with patch.object(restore, "_safe_atomic_copy", side_effect=fail_second_install):
+                with self.assertRaisesRegex(OSError, "simulated install failure"):
+                    restore.restore_archive(
+                        archive, root=root, service_control=control,
+                        validator=lambda _root: None
+                    )
+            self.assertEqual(target.read_bytes(), b"original bytes")
+
+
 if __name__ == "__main__":
     unittest.main()
