@@ -16,7 +16,7 @@ The installer checks the operating system and exits unless it detects Debian 13.
 On a clean Debian 13 host, run this single command:
 
 ```bash
-bash -o pipefail -c 'd=$(mktemp -d); trap "rm -rf \"$d\"" EXIT; curl -fsSL https://github.com/Spruhantom/tomos-sipserver/archive/refs/heads/main.tar.gz | tar -xz -C "$d" --strip-components=1; sudo "$d/install.sh"'
+bash -e -o pipefail -c 'd=$(mktemp -d); trap "rm -rf \"$d\"" EXIT; curl -fsSL https://github.com/Spruhantom/tomos-sipserver/archive/refs/heads/main.tar.gz | tar -xz -C "$d" --strip-components=1; sudo "$d/install.sh"'
 ```
 
 The command downloads the complete `main` branch archive rather than piping the small root-level wrapper directly into Bash. The wrapper needs the accompanying `installer/`, `scripts/`, `asterisk/`, `tomos_sipserver/`, `dashboard/`, `systemd/` and other project files, so the complete archive must be extracted before it runs.
