@@ -81,27 +81,120 @@ def _sqlite_ok(path: Path) -> None:
         db.close()
 
 
-def _atomic_copy(path: Path, source: Path, owner: str, group: str, mode: int) -> None:
-    """Atomically install a staged file without loading it into memory."""
-    import shutil
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(prefix=".tomos-restore-", dir=path.parent)
+def _open_parent_fd(root: Path, relative: Path, create: bool = False) -> tuple[int, str]:
+    """Open a target parent using dirfds and O_NOFOLLOW for every component."""
+    import stat
+    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    current_fd = root_fd
     try:
-        with os.fdopen(fd, "wb") as output, source.open("rb") as input_file:
+        for part in relative.parts[:-1]:
+            try:
+                next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                  dir_fd=current_fd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                try:
+                    os.mkdir(part, 0o755, dir_fd=current_fd)
+                except FileExistsError:
+                    pass
+                next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                  dir_fd=current_fd)
+            if current_fd != root_fd:
+                os.close(current_fd)
+            current_fd = next_fd
+        # Confirm the leaf name is either absent or a regular file, never a link.
+        try:
+            leaf = os.stat(relative.parts[-1], dir_fd=current_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(leaf.st_mode):
+                raise ValueError("Restore target must be a regular file, not a symlink or special file")
+        return current_fd, relative.parts[-1]
+    except Exception:
+        if current_fd != root_fd:
+            os.close(current_fd)
+        os.close(root_fd)
+        raise
+
+
+def _safe_snapshot(root: Path, relative: Path, destination: Path) -> tuple[bool, int | None]:
+    """Copy an existing target through a no-follow descriptor into rollback storage."""
+    import shutil
+    import stat
+    try:
+        parent_fd, name = _open_parent_fd(root, relative)
+    except FileNotFoundError:
+        return False, None
+    try:
+        try:
+            source_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        except FileNotFoundError:
+            return False, None
+        try:
+            info = os.fstat(source_fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("Restore target must be a regular file")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with os.fdopen(source_fd, "rb", closefd=False) as source, destination.open("xb") as output:
+                shutil.copyfileobj(source, output, length=1024 * 1024)
+                output.flush()
+                os.fsync(output.fileno())
+            return True, info.st_mode & 0o777
+        finally:
+            os.close(source_fd)
+    finally:
+        os.close(parent_fd)
+
+
+def _safe_atomic_copy(root: Path, relative: Path, source: Path,
+                      owner: str | None, group: str | None, mode: int) -> None:
+    """Install a staged file relative to pinned directory descriptors."""
+    import secrets
+    import shutil
+    parent_fd, name = _open_parent_fd(root, relative, create=True)
+    temp_name = ".tomos-restore-" + secrets.token_hex(12)
+    temp_fd = None
+    try:
+        temp_fd = os.open(temp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                          0o600, dir_fd=parent_fd)
+        with os.fdopen(temp_fd, "wb") as output, source.open("rb") as input_file:
+            temp_fd = None
             shutil.copyfileobj(input_file, output, length=1024 * 1024)
             output.flush()
             os.fsync(output.fileno())
-        os.chown(temp_name, pwd.getpwnam(owner).pw_uid, grp.getgrnam(group).gr_gid)
-        os.chmod(temp_name, mode)
-        os.replace(temp_name, path)
-        directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-        try:
-            os.fsync(directory_fd)
-        finally:
-            os.close(directory_fd)
+            if owner is not None and group is not None:
+                os.fchown(output.fileno(), pwd.getpwnam(owner).pw_uid,
+                          grp.getgrnam(group).gr_gid)
+            os.fchmod(output.fileno(), mode)
+        os.replace(temp_name, name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        os.fsync(parent_fd)
     except Exception:
-        Path(temp_name).unlink(missing_ok=True)
+        if temp_fd is not None:
+            os.close(temp_fd)
+        try:
+            os.unlink(temp_name, dir_fd=parent_fd)
+        except FileNotFoundError:
+            pass
         raise
+    finally:
+        os.close(parent_fd)
+
+
+def _safe_unlink(root: Path, relative: Path) -> None:
+    try:
+        parent_fd, name = _open_parent_fd(root, relative)
+    except FileNotFoundError:
+        return
+    try:
+        try:
+            os.unlink(name, dir_fd=parent_fd)
+            os.fsync(parent_fd)
+        except FileNotFoundError:
+            pass
+    finally:
+        os.close(parent_fd)
 
 
 def _atomic_write(path: Path, data: bytes, owner: str, group: str, mode: int) -> None:
@@ -214,18 +307,13 @@ def restore_archive(archive: Path, root: Path = Path("/"), service_control=None,
             _assert_safe_target(path, root)
 
         # Snapshot old files to disk in bounded chunks before stopping services.
+        root_path = Path(os.path.abspath(root))
         previous = {}
         for name, path in paths.items():
-            if path.exists():
-                snapshot = rollback_dir / name
-                snapshot.parent.mkdir(parents=True, exist_ok=True)
-                with path.open("rb") as source, snapshot.open("xb") as destination:
-                    shutil.copyfileobj(source, destination, length=1024 * 1024)
-                    destination.flush()
-                    os.fsync(destination.fileno())
-                previous[name] = (snapshot, path.stat().st_mode & 0o777)
-            else:
-                previous[name] = (None, None)
+            relative = Path(TARGETS[name][0].lstrip("/"))
+            snapshot = rollback_dir / name
+            exists, old_mode = _safe_snapshot(root_path, relative, snapshot)
+            previous[name] = (snapshot if exists else None, old_mode)
 
         control = service_control or _systemctl
         validate = validator or _validate_live
@@ -256,15 +344,11 @@ def restore_archive(archive: Path, root: Path = Path("/"), service_control=None,
                 owner, group, mode = TARGETS[name][1:4]
                 # Record before writing because a failed write can be partial.
                 modified.append(name)
+                relative = Path(TARGETS[name][0].lstrip("/"))
                 if root == Path("/"):
-                    _atomic_copy(path, source, owner, group, mode)
+                    _safe_atomic_copy(root_path, relative, source, owner, group, mode)
                 else:
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    with source.open("rb") as input_file, path.open("wb") as output:
-                        shutil.copyfileobj(input_file, output, length=1024 * 1024)
-                        output.flush()
-                        os.fsync(output.fileno())
-                    os.chmod(path, mode)
+                    _safe_atomic_copy(root_path, relative, source, None, None, mode)
 
             # Live Asterisk validation is only possible after restarting it.
             if "asterisk.service" in stopped:
@@ -291,19 +375,16 @@ def restore_archive(archive: Path, root: Path = Path("/"), service_control=None,
                     snapshot, mode = previous[name]
                     path = paths[name]
                     try:
+                        relative = Path(TARGETS[name][0].lstrip("/"))
                         if snapshot is None:
-                            path.unlink(missing_ok=True)
+                            _safe_unlink(root_path, relative)
                         elif root == Path("/"):
                             owner, group, target_mode = TARGETS[name][1:4]
-                            _atomic_copy(path, snapshot, owner, group,
-                                         mode if mode is not None else target_mode)
+                            _safe_atomic_copy(root_path, relative, snapshot, owner, group,
+                                              mode if mode is not None else target_mode)
                         else:
-                            path.parent.mkdir(parents=True, exist_ok=True)
-                            with snapshot.open("rb") as input_file, path.open("wb") as output:
-                                shutil.copyfileobj(input_file, output, length=1024 * 1024)
-                                output.flush()
-                                os.fsync(output.fileno())
-                            os.chmod(path, mode if mode is not None else 0o600)
+                            _safe_atomic_copy(root_path, relative, snapshot, None, None,
+                                              mode if mode is not None else 0o600)
                     except Exception as error:
                         rollback_errors.append(type(error).__name__)
                 for service in stopped:
