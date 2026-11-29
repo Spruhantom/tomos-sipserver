@@ -316,10 +316,6 @@ class RestoreTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b"original bytes")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_staging_disk_full_aborts_before_services_or_live_files_change(self):
         import errno
         from unittest.mock import patch
@@ -392,3 +388,38 @@ if __name__ == "__main__":
                     )
             self.assertEqual(target.read_bytes(), b"original bytes")
             self.assertEqual(list(parent.iterdir()), [target])
+
+
+    def test_restore_temporary_workdir_is_cleaned_after_staging_failure(self):
+        from unittest.mock import patch
+        real_temporary_directory = tempfile.TemporaryDirectory
+        workdirs = []
+        class TrackingTemporaryDirectory:
+            def __init__(self, *args, **kwargs):
+                self._inner = real_temporary_directory(*args, **kwargs)
+                self.name = self._inner.name
+                workdirs.append(Path(self.name))
+            def __enter__(self):
+                return self._inner.__enter__()
+            def __exit__(self, *args):
+                return self._inner.__exit__(*args)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "root"
+            root.mkdir()
+            archive = self._backup(Path(temp))
+            with patch.object(restore.tempfile, "TemporaryDirectory",
+                              TrackingTemporaryDirectory):
+                with patch.object(restore, "_safe_snapshot",
+                                  side_effect=OSError("simulated snapshot failure")):
+                    with self.assertRaisesRegex(OSError, "simulated snapshot failure"):
+                        restore.restore_archive(
+                            archive, root=root,
+                            service_control=lambda action, _service: action == "is-active",
+                            validator=lambda _root: None
+                        )
+            self.assertEqual(len(workdirs), 1)
+            self.assertFalse(workdirs[0].exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
