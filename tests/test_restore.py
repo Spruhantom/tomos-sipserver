@@ -421,5 +421,63 @@ class RestoreTests(unittest.TestCase):
             self.assertFalse(workdirs[0].exists())
 
 
+    def test_real_backup_archive_round_trips_through_restore(self):
+        import importlib.machinery
+        import importlib.util
+        from unittest.mock import patch
+        script = Path(__file__).resolve().parents[1] / "scripts" / "tomos-sipserver-backup"
+        loader = importlib.machinery.SourceFileLoader("test_tomos_backup_roundtrip", str(script))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        backup = importlib.util.module_from_spec(spec)
+        loader.exec_module(backup)
+
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            source_db = base / "source.db"
+            connection = sqlite3.connect(source_db)
+            connection.execute("CREATE TABLE extensions (extension TEXT)")
+            connection.execute("INSERT INTO extensions VALUES ('120')")
+            connection.commit()
+            connection.close()
+            source_config = base / "pjsip.conf"
+            source_config.write_text("[transport-udp]\\ntype=transport\\nbind=0.0.0.0:5060\\n")
+            archive_dir = base / "backups"
+            archive_dir.mkdir()
+            backup_files = {
+                "extensions.db": source_db,
+                "pjsip.conf": source_config,
+            }
+            with patch.object(backup, "FILES", backup_files), patch.object(
+                backup, "CDR_DB", base / "missing-cdr.db"
+            ):
+                archive = backup.build_archive(archive_dir)
+                manifest = backup.verify_archive(archive)
+            self.assertEqual({item["name"] for item in manifest["files"]},
+                             {"extensions.db", "pjsip.conf"})
+
+            restore_root = base / "restore-root"
+            restore_root.mkdir()
+            result = restore.restore_archive(
+                archive,
+                root=restore_root,
+                service_control=lambda action, _service: action == "is-active",
+                validator=lambda _root: None,
+            )
+            self.assertEqual(result["restored"], ["extensions.db", "pjsip.conf"])
+            restored_db = sqlite3.connect(restore_root / "var/lib/tomos-sipserver/extensions.db")
+            try:
+                self.assertEqual(
+                    restored_db.execute("SELECT extension FROM extensions").fetchone()[0],
+                    "120",
+                )
+                self.assertEqual(restored_db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            finally:
+                restored_db.close()
+            self.assertEqual(
+                (restore_root / "etc/asterisk/pjsip.conf").read_text(),
+                source_config.read_text(),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
