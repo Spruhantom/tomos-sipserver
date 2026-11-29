@@ -100,7 +100,10 @@ def _open_parent_fd(root: Path, relative: Path, create: bool = False) -> tuple[i
                     pass
                 next_fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
                                   dir_fd=current_fd)
-            if current_fd != root_fd:
+            if current_fd == root_fd:
+                os.close(root_fd)
+                root_fd = -1
+            else:
                 os.close(current_fd)
             current_fd = next_fd
         # Confirm the leaf name is either absent or a regular file, never a link.
@@ -115,7 +118,8 @@ def _open_parent_fd(root: Path, relative: Path, create: bool = False) -> tuple[i
     except Exception:
         if current_fd != root_fd:
             os.close(current_fd)
-        os.close(root_fd)
+        if root_fd >= 0:
+            os.close(root_fd)
         raise
 
 
