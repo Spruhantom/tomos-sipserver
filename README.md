@@ -11,7 +11,7 @@ The Debian 13 Asterisk foundation passes CI; CI now also builds and integration-
 **Quick install — one command** on a clean Debian 13 host:
 
 ```bash
-bash -o pipefail -c 'd=$(mktemp -d); trap "rm -rf \"$d\"" EXIT; curl -fsSL https://github.com/Spruhantom/tomos-sipserver/archive/refs/heads/main.tar.gz | tar -xz -C "$d" --strip-components=1; sudo "$d/install.sh"'
+bash -e -o pipefail -c 'd=$(mktemp -d); trap "rm -rf \"$d\"" EXIT; curl -fsSL https://github.com/Spruhantom/tomos-sipserver/archive/refs/heads/main.tar.gz | tar -xz -C "$d" --strip-components=1; sudo "$d/install.sh"'
 ```
 
 This downloads the complete `main` branch source archive, extracts it to a temporary directory and runs the installer from the complete checkout. The temporary directory is removed when the command exits.
