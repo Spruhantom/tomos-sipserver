@@ -37,6 +37,19 @@ sudo ./install.sh
 
 You can also inspect the [root installer wrapper](../install.sh) and the [main installer implementation](../installer/install.sh) on GitHub before running anything.
 
+## Administrator account setup
+
+The one-line command launches the installer interactively when run from a terminal. Before installing packages, it asks you to choose the dashboard administrator username (default: `admin`) and set a new administrator password.
+
+- The password is entered without being displayed on screen.
+- You must enter it twice to confirm it.
+- It must be 24–128 characters and use only letters, numbers, dot, underscore, tilde or hyphen.
+- On a first interactive install, a password is required; leaving it blank stops the installation.
+- On an upgrade, the existing username is shown by default. Leave the new-password prompt blank to keep the existing password, or enter and confirm a replacement.
+- If installation is deliberately run without an interactive terminal, a strong random password is generated instead. The credentials are saved in root-only files under `/root/`.
+
+The administrator credentials are for the TomOS web dashboard; they are separate from the SIP extension passwords.
+
 ## What the installer does
 
 The installer:
