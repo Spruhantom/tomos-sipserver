@@ -9,8 +9,8 @@ PBKDF2_ITERATIONS = 310_000
 
 
 def hash_password(password: str) -> str:
-    if not isinstance(password, str) or not 12 <= len(password) <= 128:
-        raise ValueError("Password must be between 12 and 128 characters")
+    if not isinstance(password, str) or not 8 <= len(password) <= 128:
+        raise ValueError("Password must be between 8 and 128 characters")
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS)
     return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}"
