@@ -6,7 +6,13 @@ die() { printf '[TomOS SIP] ERROR: %s\n' "$*" >&2; exit 1; }
 [[ "${EUID}" -eq 0 ]] || die "Run as root: sudo ./install.sh"
 [[ -r /etc/os-release ]] || die "Cannot identify operating system."
 . /etc/os-release
-[[ "${ID:-}" == "debian" && "${VERSION_ID:-}" == "13" ]] || die "Debian 13 only. Detected: ${PRETTY_NAME:-unknown}"
+if [[ "${ID:-}" != "debian" || "${VERSION_ID:-}" != "13" ]]; then
+  if [[ "${TOMOS_ALLOW_UNSUPPORTED_OS:-0}" == "1" ]]; then
+    log "WARNING: ${PRETTY_NAME:-unknown} is not Debian 13; continuing because TOMOS_ALLOW_UNSUPPORTED_OS=1."
+  else
+    die "Debian 13 only. Detected: ${PRETTY_NAME:-unknown}"
+  fi
+fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
@@ -38,7 +44,7 @@ ADMIN_PASSWORD="${TOMOS_ADMIN_PASSWORD:-${EXISTING_ADMIN_PASSWORD:-}}"
 ADMIN_USERNAME_CHANGED=0
 ADMIN_PASSWORD_CHANGED=0
 if [[ -n "${TOMOS_ADMIN_PASSWORD:-}" ]]; then ADMIN_PASSWORD_CHANGED=1; fi
-if [[ -r /dev/tty && -w /dev/tty ]]; then
+if [[ -r /dev/tty && -w /dev/tty ]] && ( : </dev/tty ) 2>/dev/null; then
   read -r -p "TomOS administrator username [${ADMIN_USERNAME}]: " entered_username </dev/tty
   ADMIN_USERNAME="${entered_username:-$ADMIN_USERNAME}"
   if [[ -z "${TOMOS_ADMIN_PASSWORD:-}" ]]; then
@@ -262,7 +268,7 @@ if [[ -z "$EXISTING_ADMIN_USERNAME" || "$ADMIN_PASSWORD_CHANGED" -eq 1 ]]; then
 else
   log "Password file is the original installer credential only; use the current password set in the dashboard."
 fi
-log "Open http://127.0.0.1:8000/ on the server or use a trusted HTTPS reverse proxy."
-log "Extension API listens on 127.0.0.1:8000; use a trusted HTTPS reverse proxy for remote administration."
+log "Open http://127.0.0.1:8001/ on the server or use a trusted HTTPS reverse proxy."
+log "Extension API listens on 127.0.0.1:8001; use a trusted HTTPS reverse proxy for remote administration."
 log "SIP: UDP 5060; SCCP: TCP 2000; WebRTC WSS: TCP 8089; RTP: UDP 10000-20000. Restrict access to your trusted LAN/VPN."
 log "No router port forwarding, public SIP exposure or SIP trunk has been configured."
