@@ -11,7 +11,7 @@ The Debian 13 Asterisk foundation passes CI; CI now also builds and integration-
 **Quick install — one command** on a clean Debian 13 host:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Spruhantom/tomos-sipserver/main/install.sh | sudo bashd=$(mktemp -d); trap "rm -rf \"$d\"" EXIT; curl -fsSL https://github.com/Spruhantom/tomos-sipserver/archive/refs/heads/main.tar.gz | tar -xz -C "$d" --strip-components=1; sudo "$d/install.sh"'
+curl -fsSL https://raw.githubusercontent.com/Spruhantom/tomos-sipserver/main/install.sh | sudo bash
 ```
 
 The root-level installer bootstraps the complete repository archive into a temporary directory, then runs the full installer. It also works from a normal Git checkout. The temporary source directory is removed when installation exits.
