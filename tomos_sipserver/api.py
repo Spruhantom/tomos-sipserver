@@ -263,6 +263,23 @@ def _csv_safe(value: object) -> str:
     return "'" + text if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
 
 
+class NoCacheStaticFiles(StaticFiles):
+    """Serve dashboard assets with revalidation rather than a heuristic cache.
+
+    The dashboard is edited on the host that serves it, so a browser keeping its
+    own copy of style.css or app.js would go on showing the previous UI after an
+    update. "no-cache" still permits a stored copy but forces the browser to
+    revalidate; StaticFiles sends ETag and Last-Modified, so the usual answer is
+    a 304 with no body transferred.
+    """
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 def create_app(
     database_path: str | Path | None = None,
     api_token: str | None = None,
@@ -1419,13 +1436,13 @@ def create_app(
         return update_extension(extension, ExtensionUpdate(enabled=False))
 
     if dashboard_dir.is_dir():
-        app.mount("/dashboard", StaticFiles(directory=dashboard_dir, html=True), name="dashboard")
+        app.mount("/dashboard", NoCacheStaticFiles(directory=dashboard_dir, html=True), name="dashboard")
 
     @app.get("/", include_in_schema=False)
     def dashboard_root():
         index = dashboard_dir / "index.html"
         if not index.is_file():
             raise HTTPException(status_code=404, detail="Dashboard assets are not installed")
-        return FileResponse(index)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
     return app
