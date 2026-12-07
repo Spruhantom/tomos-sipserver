@@ -214,9 +214,21 @@ async function refresh(){
     pill.className='pill '+(x.enabled?'':'off');pill.textContent=x.enabled?'Enabled':'Disabled';state.append(pill);tr.append(state);
     const actions=document.createElement('td');
     if(x.protocol==='sip'){
-      const yealink=document.createElement('button');yealink.textContent='Provision Yealink';yealink.disabled=!x.enabled;yealink.onclick=()=>openYealinkSetup(x);actions.append(yealink);
-      const grandstream=document.createElement('button');grandstream.textContent='Provision Grandstream';grandstream.disabled=!x.enabled;grandstream.onclick=()=>openGrandstreamSetup(x);actions.append(grandstream);
-      const polycom=document.createElement('button');polycom.textContent='Provision Polycom';polycom.disabled=!x.enabled;polycom.onclick=()=>openPolycomSetup(x);actions.append(polycom);
+      // One picker instead of three long buttons: six controls in one cell stacked
+      // into a very tall row, and vendor provisioning now lives under Devices.
+      const provision=document.createElement('select');
+      provision.setAttribute('aria-label','Provision this extension for a deskphone');
+      provision.disabled=!x.enabled;
+      for(const [value,label] of [['','Provision phone…'],['yealink','Yealink'],['grandstream','Grandstream'],['polycom','Polycom']]){
+        const option=document.createElement('option');option.value=value;option.textContent=label;provision.append(option)
+      }
+      provision.onchange=()=>{
+        const choice=provision.value;provision.value='';
+        if(choice==='yealink')openYealinkSetup(x);
+        else if(choice==='grandstream')openGrandstreamSetup(x);
+        else if(choice==='polycom')openPolycomSetup(x)
+      };
+      actions.append(provision);
       const configure=document.createElement('button');configure.textContent='SIP settings';configure.disabled=!x.enabled;configure.onclick=async()=>{try{openDeviceSetup(await api('/extensions/'+x.extension+'/provisioning'))}catch(error){note(error.message)}};actions.append(configure);
       const reset=document.createElement('button');reset.textContent='Reset SIP password';reset.onclick=async()=>{try{const d=await api('/extensions/'+x.extension+'/password',{method:'POST'});if(d?.sip_password)secret(d.sip_password);await refresh()}catch(error){note(error.message)}};actions.append(reset);
     }
@@ -603,7 +615,7 @@ async function loadAudit(){
   $('#audit-empty').hidden=result.events.length>0;
   for(const event of result.events){
     const row=document.createElement('tr');
-    const values=[new Date(event.occurred_at).toISOString().replace('T',' ').replace('Z',' UTC'),event.actor_username,event.action,event.target_username||'—',JSON.stringify(event.details)];
+    const values=[new Date(event.occurred_at).toISOString().replace('T',' ').replace('Z',' UTC'),event.actor_username,event.action,event.target_username||'—',Object.entries(event.details||{}).map(([k,v])=>k+'='+(v===null?'—':v)).join(' · ')||'—'];
     for(const value of values){const cell=document.createElement('td');cell.textContent=value;row.append(cell)}
     body.append(row);
   }
@@ -673,8 +685,18 @@ $('#telephony-settings-form').onsubmit=async event=>{
   }catch(error){note(error.message)}
   finally{button.disabled=false}
 };
+const sectionCopy={
+  overview:['Phone system','Manage extensions, phones and calls on your TomOS PBX.'],
+  extensions:['Extensions','Provision numbers for deskphones and the browser phone.'],
+  devices:['Devices','Provision Yealink, Grandstream, Polycom and Cisco handsets.'],
+  calls:['Calls','Review the call history recorded on this PBX.'],
+  accounts:['Accounts','Control who can sign in and what they may change.'],
+  settings:['Settings','Configure the dial plan and your SIP provider.']
+};
 function showSection(section){
   document.querySelectorAll('#app [data-section]').forEach(el=>el.classList.toggle('view-hidden',el.dataset.section!==section));
+  const copy=sectionCopy[section];
+  if(copy){$('#page-title').textContent=copy[0];$('#page-subtitle').textContent=copy[1]}
   document.querySelectorAll('#section-nav [data-nav]').forEach(b=>{
     const active=b.dataset.nav===section;
     b.classList.toggle('active',active);

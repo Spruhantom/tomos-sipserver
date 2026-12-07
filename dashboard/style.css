@@ -261,9 +261,24 @@ dialog .actions{justify-content:flex-end;margin-top:20px}
 /* Section navigation: one panel group at a time. */
 .view-hidden{display:none!important}
 /* Action cells wrap instead of stretching the table past the viewport. */
+/* Action buttons wrap onto further lines inside the row. */
 .table-wrap td:last-child{display:flex;flex-wrap:wrap;align-items:center;gap:4px;white-space:normal}
-.table-wrap td:last-child button{margin:0}
-.table-wrap td:last-child button{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.table-wrap td:last-child button{max-width:100%}
+/* Keep the model list beside a device heading on one line instead of stacking. */
+.section-head small{flex:0 0 auto;white-space:nowrap}
+/* Seven-column tables (Cisco) need the extra room on narrow screens. */
+@media(max-width:900px){th,td{padding:11px 9px}}
+/* Account activity: fixed proportional columns so the log always fits the panel.
+   The id lives on the <table>; #audit-events is only the <tbody>. */
+#audit-table{table-layout:fixed}
+#audit-events td{display:table-cell}
+#audit-table th,#audit-table td{white-space:normal;overflow-wrap:anywhere}
+#audit-table th{overflow-wrap:normal}
+#audit-table th:nth-child(1),#audit-table td:nth-child(1){width:28%}
+#audit-table th:nth-child(2),#audit-table td:nth-child(2){width:16%}
+#audit-table th:nth-child(3),#audit-table td:nth-child(3){width:22%}
+#audit-table th:nth-child(4),#audit-table td:nth-child(4){width:14%}
+#audit-table th:nth-child(5),#audit-table td:nth-child(5){width:20%}
 .section-nav{
   position:sticky;top:80px;z-index:15;
   display:flex;align-items:center;gap:6px;flex-wrap:wrap;
