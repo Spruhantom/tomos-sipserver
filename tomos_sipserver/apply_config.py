@@ -75,8 +75,8 @@ def apply(reload_asterisk: bool = True) -> None:
         for mac, model, server_host, extension, display_name in cisco_rows
     }
     renderer = load_renderer()
-    webrtc_aors_path = CONFIG_DIR / "tomos-webrtc-aors.conf"
-    paths = [CONFIG_DIR / "pjsip.conf", CONFIG_DIR / "extensions.conf", SCCP_CONFIG_PATH, webrtc_aors_path]
+    aors_path = CONFIG_DIR / "tomos-aors.conf"
+    paths = [CONFIG_DIR / "pjsip.conf", CONFIG_DIR / "extensions.conf", SCCP_CONFIG_PATH, aors_path]
     asterisk_gid = grp.getgrnam("asterisk").gr_gid
     previous = {path: path.read_bytes() if path.exists() else None for path in paths}
     previous_modes = {path: path.stat().st_mode & 0o777 if path.exists() else 0o640 for path in paths}
@@ -96,10 +96,12 @@ def apply(reload_asterisk: bool = True) -> None:
         renderer.atomic_write(paths[0], pjsip_content)
         renderer.atomic_write(paths[1], renderer.render_dialplan(extensions, sccp_extensions, webrtc_numbers, country_code=country_code))
         renderer.atomic_write(paths[2], "".join(config for config, _ in cisco_configs.values()))
-        renderer.atomic_write(paths[3], renderer.render_webrtc_aors(webrtc_extensions))
+        renderer.atomic_write(paths[3], renderer.render_aors(extensions, webrtc_extensions))
         for path in paths:
             os.chown(path, 0, asterisk_gid)
             os.chmod(path, 0o640)
+        # AOR sections used to live in this WebRTC-only file; it is no longer included.
+        (CONFIG_DIR / "tomos-webrtc-aors.conf").unlink(missing_ok=True)
 
         wanted = {f"SEP{mac.upper()}.cnf.xml": xml for mac, (_, xml) in cisco_configs.items()}
         for path in TFTP_DIR.glob("SEP*.cnf.xml"):
