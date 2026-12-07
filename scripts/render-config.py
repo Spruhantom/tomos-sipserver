@@ -108,7 +108,9 @@ def render_aors(extensions: list[tuple[str, str]] | None = None,
 def render_dialplan(extensions: list[tuple[str, str]],
                     sccp_extensions: list[str] | None = None,
                     webrtc_extensions: list[str] | None = None,
-                    country_code: str = "GB") -> str:
+                    country_code: str = "GB",
+                    ai_extension: str | None = None,
+                    ai_audiosocket: str = "127.0.0.1:9092") -> str:
     if country_code not in {"GB", "INTL"}:
         raise ValueError("country_code must be GB or INTL")
     sip_numbers = {number for number, _ in extensions}
@@ -129,6 +131,8 @@ def render_dialplan(extensions: list[tuple[str, str]],
         ])
 
     for number in sorted(numbers):
+        if ai_extension and number == ai_extension:
+            continue
         targets = []
         if number in sip_numbers:
             targets.append(f"PJSIP/{number}")
@@ -156,6 +160,16 @@ def render_dialplan(extensions: list[tuple[str, str]],
             lines.extend([
                 f" same => n,Dial({'&'.join(targets)},30)", " same => n,Hangup()",
             ])
+    if ai_extension:
+        # The AI line is answered by the local voice bridge instead of ringing a
+        # phone: AudioSocket hands the call's 8 kHz PCM to the bridge process.
+        lines.extend([
+            f"; Extension {ai_extension}: answered by the TomOS AI voice bridge.",
+            f"exten => {ai_extension},1,NoOp(TomOS AI phone line)",
+            " same => n,Answer()",
+            f" same => n,AudioSocket(${{UUID()}},{ai_audiosocket})",
+            " same => n,Hangup()",
+        ])
     if country_code == "GB":
         lines.extend([
             "[tomos-country-outbound]",

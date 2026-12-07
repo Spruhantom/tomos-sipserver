@@ -82,6 +82,17 @@ class RenderConfigTests(unittest.TestCase):
         self.assertIn("Set(DIALTARGETS=${DIALTARGETS}&PJSIP/webrtc-100)", dialplan)
         self.assertIn("Dial(${DIALTARGETS},30)", dialplan)
 
+    def test_answers_the_ai_extension_from_the_voice_bridge(self):
+        dialplan = render_config.render_dialplan(
+            [("130", "a" * 24)], webrtc_extensions=["130"], ai_extension="130"
+        )
+        self.assertIn("exten => 130,1,NoOp(TomOS AI phone line)", dialplan)
+        self.assertIn("Answer()", dialplan)
+        self.assertIn("AudioSocket(${UUID()},127.0.0.1:9092)", dialplan)
+        # The AI line must not also ring as a phone or a browser.
+        self.assertNotIn("Dial(PJSIP/130", dialplan)
+        self.assertNotIn("webrtc-130", dialplan)
+
     def test_routes_sccp_extensions_to_chan_sccp(self):
         dialplan = render_config.render_dialplan([("100", "a" * 24)], ["200"])
         self.assertIn("Dial(PJSIP/100,30)", dialplan)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import grp
 import importlib.util
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -94,7 +95,14 @@ def apply(reload_asterisk: bool = True) -> None:
         if trunk is not None and trunk.enabled:
             pjsip_content += render_trunk_transport(trunk) + render_trunk_pjsip(trunk)
         renderer.atomic_write(paths[0], pjsip_content)
-        renderer.atomic_write(paths[1], renderer.render_dialplan(extensions, sccp_extensions, webrtc_numbers, country_code=country_code))
+        ai_extension = os.environ.get("TOMOS_AI_EXTENSION", "").strip()
+        if not re.fullmatch(r"[0-9]{3,6}", ai_extension):
+            ai_extension = None
+        ai_audiosocket = (os.environ.get("TOMOS_AI_AUDIOSOCKET", "127.0.0.1:9092").strip()
+                          or "127.0.0.1:9092")
+        renderer.atomic_write(paths[1], renderer.render_dialplan(
+            extensions, sccp_extensions, webrtc_numbers, country_code=country_code,
+            ai_extension=ai_extension, ai_audiosocket=ai_audiosocket))
         renderer.atomic_write(paths[2], "".join(config for config, _ in cisco_configs.values()))
         renderer.atomic_write(paths[3], renderer.render_aors(extensions, webrtc_extensions))
         for path in paths:

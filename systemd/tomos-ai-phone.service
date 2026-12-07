@@ -1,0 +1,24 @@
+[Unit]
+Description=TomOS AI phone line (AudioSocket bridge to the local AI)
+Documentation=https://github.com/Spruhantom/tomos-sipserver
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=HF_HOME=/opt/tomos-sipserver/ai-phone/models
+WorkingDirectory=/opt/tomos-sipserver/ai-phone
+ExecStart=/opt/tomos-sipserver/ai-phone/venv/bin/python /opt/tomos-sipserver/ai-phone/ai_phone_bridge.py --listen 127.0.0.1:9092
+Restart=on-failure
+RestartSec=5
+
+# The bridge only talks to Asterisk and the local AI over loopback.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/tomos-sipserver/ai-phone
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

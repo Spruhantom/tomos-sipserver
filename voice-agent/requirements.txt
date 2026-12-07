@@ -1,0 +1,4 @@
+faster-whisper==1.1.0
+numpy>=1.26
+# faster-whisper 1.1.0 imports requests in utils.py without declaring it.
+requests>=2.31

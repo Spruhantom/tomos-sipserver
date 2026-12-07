@@ -53,6 +53,9 @@ class ApplyConfigTests(unittest.TestCase):
             patch.object(apply_config, "SCCP_CONFIG_PATH", self.config / "tomos-sccp-devices.conf"),
             patch.object(apply_config, "TFTP_DIR", self.tftp),
             patch.object(apply_config, "RENDERER_PATH", self.renderer),
+            # Trunk settings live in a root-only file; these tests cover local
+            # rendering, so the renderer is told no trunk is configured.
+            patch.object(apply_config, "load_trunk", return_value=None),
             patch.object(apply_config.os, "geteuid", return_value=0),
             patch.object(apply_config.grp, "getgrnam", return_value=SimpleNamespace(gr_gid=os.getgid())),
             patch.object(apply_config.os, "chown"),
