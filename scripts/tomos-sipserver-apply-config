@@ -1,4 +1,13 @@
 #!/bin/sh
 set -eu
 cd /opt/tomos-sipserver/app
+# The dashboard applies configuration through sudo -n, which starts this helper
+# with an empty environment. Without this file the renderer would not see
+# settings such as TOMOS_AI_EXTENSION and would silently replace the AI line
+# with a normal ring.
+if [ -r /etc/tomos-sipserver/api.env ]; then
+  set -a
+  . /etc/tomos-sipserver/api.env
+  set +a
+fi
 exec /opt/tomos-sipserver/venv/bin/python -m tomos_sipserver.apply_config
