@@ -22,7 +22,13 @@ const api=async(path,opt={})=>{
   return r.status===204?null:r.json()
 };
 function showLogin(){if(typeof webPhoneUa!=='undefined'&&webPhoneUa)disconnectWebPhone().catch(()=>{});telephonySettingsLoaded=false;$('#telephony-settings').hidden=true;$('#trunk-settings').hidden=true;$('#login').hidden=false;$('#app').hidden=true;$('#logout').hidden=true;$('#change-password').hidden=true;$('#current-user').textContent='';currentUser=null}
-function showApp(){$('#login').hidden=true;$('#app').hidden=false;$('#logout').hidden=false;$('#change-password').hidden=false;$('#current-user').textContent=currentUser?currentUser.username+' · '+currentUser.role:'';$('#app').classList.toggle('role-viewer',currentUser?.role==='viewer');$('#app').classList.toggle('role-operator',currentUser?.role==='operator');$('#user-management').hidden=currentUser?.role!=='admin';$('#telephony-settings').hidden=currentUser?.role!=='admin';$('#trunk-settings').hidden=currentUser?.role!=='admin';}
+function showApp(){$('#login').hidden=true;$('#app').hidden=false;$('#logout').hidden=false;$('#change-password').hidden=false;$('#current-user').textContent=currentUser?currentUser.username+' · '+currentUser.role:'';$('#app').classList.toggle('role-viewer',currentUser?.role==='viewer');$('#app').classList.toggle('role-operator',currentUser?.role==='operator');$('#user-management').hidden=currentUser?.role!=='admin';$('#telephony-settings').hidden=currentUser?.role!=='admin';$('#trunk-settings').hidden=currentUser?.role!=='admin';
+  document.querySelectorAll('#section-nav [data-nav]').forEach(button=>{
+    const adminOnly=button.dataset.nav==='accounts'||button.dataset.nav==='settings';
+    button.hidden=adminOnly&&currentUser?.role!=='admin';
+  });
+  showSection('overview');
+}
 function note(s){const n=$('#notice');n.textContent=s;n.style.display='block';setTimeout(()=>n.style.display='none',3200)}
 async function checkFirstRunSetup(){
   if(setupPromptChecked||currentUser?.role!=='admin')return;
@@ -455,12 +461,19 @@ async function connectWebPhone(){
     });
     webPhoneUa.transport.stateChange.addListener(state=>webPhoneStatus('WebSocket '+state, state==='Connected'));
     await webPhoneUa.start();
-    webPhoneRegisterer=new SIP.Registerer(webPhoneUa);
+    webPhoneRegisterer=new SIP.Registerer(webPhoneUa, config.registrar_uri?{registrar:SIP.UserAgent.makeURI(config.registrar_uri)}:{});
+    webPhoneRegisterer.stateChange.addListener(state=>{
+      if(state==='Registered'){
+        webPhoneStatus('Registered · '+extension,true);
+        $('#webphone-call-state').textContent='Ready for calls';
+        webPhoneControls(true,false);
+        note('Browser phone registered. Allow microphone access when you place or answer a call.');
+      }else if(state==='Unregistered'){
+        webPhoneStatus('Not registered',false);
+        $('#webphone-call-state').textContent='Not connected';
+      }
+    });
     await webPhoneRegisterer.register();
-    webPhoneStatus('Registered · '+extension,true);
-    $('#webphone-call-state').textContent='Ready for calls';
-    webPhoneControls(true,false);
-    note('Browser phone registered. Allow microphone access when you place or answer a call.');
   }catch(error){
     if(webPhoneUa){try{await webPhoneUa.stop()}catch{}}
     webPhoneUa=null;webPhoneRegisterer=null;webPhoneSip=null;webPhoneConfig=null;
@@ -660,6 +673,17 @@ $('#telephony-settings-form').onsubmit=async event=>{
   }catch(error){note(error.message)}
   finally{button.disabled=false}
 };
+function showSection(section){
+  document.querySelectorAll('#app [data-section]').forEach(el=>el.classList.toggle('view-hidden',el.dataset.section!==section));
+  document.querySelectorAll('#section-nav [data-nav]').forEach(b=>{
+    const active=b.dataset.nav===section;
+    b.classList.toggle('active',active);
+    b.setAttribute('aria-current',active?'page':'false');
+  });
+}
+document.querySelectorAll('#section-nav [data-nav]').forEach(button=>{
+  button.onclick=()=>{showSection(button.dataset.nav);window.scrollTo({top:0,behavior:'smooth'})};
+});
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());
 $('#copy-secret').onclick=async()=>{await navigator.clipboard.writeText($('#secret-value').textContent);note('Password copied')};
 (async()=>{const r=await fetch('/api/v1/auth/session'),d=await r.json();if(d.authenticated){currentUser=d.user;csrf=cookie('tomos_csrf');showApp();try{await refresh();await checkFirstRunSetup()}catch(e){note(e.message)}}else showLogin()})();

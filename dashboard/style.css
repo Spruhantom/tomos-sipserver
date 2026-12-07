@@ -257,3 +257,31 @@ dialog .actions{justify-content:flex-end;margin-top:20px}
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}
 }
+
+/* Section navigation: one panel group at a time. */
+.view-hidden{display:none!important}
+/* Action cells wrap instead of stretching the table past the viewport. */
+.table-wrap td:last-child{display:flex;flex-wrap:wrap;align-items:center;gap:4px;white-space:normal}
+.table-wrap td:last-child button{margin:0}
+.table-wrap td:last-child button{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.section-nav{
+  position:sticky;top:80px;z-index:15;
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+  margin:0 0 20px;padding:6px;
+  border:1px solid var(--border);border-radius:14px;
+  background:#0b1523e6;backdrop-filter:blur(14px);
+  box-shadow:0 10px 26px #00000040
+}
+.section-nav button{
+  min-height:36px;padding:8px 15px;
+  border:1px solid transparent;border-radius:9px;background:transparent;
+  color:var(--muted);font-size:12.5px;font-weight:650;letter-spacing:0
+}
+.section-nav button:hover:not(:disabled){background:var(--surface-raised);border-color:var(--border);color:var(--text);transform:none}
+.section-nav button.active{background:linear-gradient(135deg,#1da5ca,#147cae);color:#fff;border-color:transparent;box-shadow:0 4px 14px #087da544}
+.section-nav button.active:hover{background:linear-gradient(135deg,#39bfdf,#188bbd)}
+@media(max-width:850px){
+  .section-nav{top:70px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .section-nav::-webkit-scrollbar{display:none}
+  .section-nav button{flex:0 0 auto}
+}
