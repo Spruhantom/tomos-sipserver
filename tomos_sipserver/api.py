@@ -1329,13 +1329,20 @@ def create_app(
         websocket_url = os.environ.get("TOMOS_WSS_URL", f"wss://{host}:8089/ws").strip()
         if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", sip_domain):
             raise HTTPException(status_code=503, detail="TOMOS_SIP_DOMAIN is not a valid DNS name")
-        if not re.fullmatch(r"wss://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/ws", websocket_url):
-            raise HTTPException(status_code=503, detail="TOMOS_WSS_URL must be a secure wss:// host[:port]/ws URL")
+        secure_ws = re.fullmatch(r"wss://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/ws", websocket_url)
+        # Plain ws:// is accepted only for the loopback address, where no traffic
+        # leaves the host. Media stays DTLS-SRTP either way.
+        loopback_ws = re.fullmatch(r"ws://127\.0\.0\.1(?::[0-9]{1,5})?/ws", websocket_url)
+        if not secure_ws and not loopback_ws:
+            raise HTTPException(status_code=503, detail="TOMOS_WSS_URL must be a wss:// host[:port]/ws URL, or ws://127.0.0.1[:port]/ws for loopback-only operation")
         payload = {
             "extension": row["extension"],
             "display_name": row["display_name"],
             "websocket_url": websocket_url,
-            "sip_uri": f"sip:webrtc-aor-{extension}@{sip_domain}",
+            "sip_uri": f"sip:webrtc-{extension}@{sip_domain}",
+            # Asterisk names the registration's AOR after the REGISTER To user, so
+            # the URI user must equal the endpoint (and AOR) name.
+            "registrar_uri": f"sip:webrtc-{extension}@{sip_domain}",
             "authorization_username": f"{extension}-web",
             "authorization_password": row["webrtc_password"],
             "secure_media": True,

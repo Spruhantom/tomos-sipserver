@@ -22,6 +22,9 @@ def parse_contacts(output: str) -> list[dict[str, str]]:
         if len(fields) < 4:
             continue
         extension = fields[1].split("/", 1)[0]
+        # WebRTC registrations appear as webrtc-<extension>; report the extension.
+        if extension.startswith("webrtc-"):
+            extension = extension[len("webrtc-"):]
         if EXTENSION.fullmatch(extension):
             contacts[extension] = fields[-2][:24]
     return [{"extension":number,"status":state} for number,state in sorted(contacts.items())]

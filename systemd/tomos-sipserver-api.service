@@ -25,7 +25,7 @@ ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-ReadWritePaths=/var/lib/tomos-sipserver /etc/asterisk /run/asterisk
+ReadWritePaths=/var/lib/tomos-sipserver /etc/asterisk /run/asterisk /var/lib/tftpboot
 
 [Install]
 WantedBy=multi-user.target
