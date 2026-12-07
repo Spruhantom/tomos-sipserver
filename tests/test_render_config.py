@@ -75,7 +75,12 @@ class RenderConfigTests(unittest.TestCase):
         dialplan = render_config.render_dialplan(
             [("100", "a" * 24)], webrtc_extensions=["100"]
         )
-        self.assertIn("Dial(PJSIP/100&PJSIP/webrtc-100,30)", dialplan)
+        self.assertIn("Set(DIALTARGETS=PJSIP/100)", dialplan)
+        # The browser leg is conditional on that endpoint having a registration, so an
+        # offline browser no longer makes Asterisk log an invalid-URI error per call.
+        self.assertIn('$["${PJSIP_DIAL_CONTACTS(webrtc-100)}"!=""]', dialplan)
+        self.assertIn("Set(DIALTARGETS=${DIALTARGETS}&PJSIP/webrtc-100)", dialplan)
+        self.assertIn("Dial(${DIALTARGETS},30)", dialplan)
 
     def test_routes_sccp_extensions_to_chan_sccp(self):
         dialplan = render_config.render_dialplan([("100", "a" * 24)], ["200"])

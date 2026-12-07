@@ -134,13 +134,28 @@ def render_dialplan(extensions: list[tuple[str, str]],
             targets.append(f"PJSIP/{number}")
         if number in sccp_numbers:
             targets.append(f"SCCP/{number}")
+        lines.append(f"exten => {number},1,NoOp(TomOS internal call to {number})")
         if number in browser_numbers:
-            targets.append(f"PJSIP/webrtc-{number}")
-        technology = "&".join(targets)
-        lines.extend([
-            f"exten => {number},1,NoOp(TomOS internal call to {number})",
-            f" same => n,Dial({technology},30)", " same => n,Hangup()",
-        ])
+            # Add the browser leg only when a browser actually holds a registration on
+            # it. Dialing a browser endpoint with no contact made Asterisk log
+            # "Could not create dialog to invalid URI" on every call to that number.
+            base = "&".join(targets)
+            with_browser = (f"${{DIALTARGETS}}&PJSIP/webrtc-{number}" if base
+                            else f"PJSIP/webrtc-{number}")
+            lines.extend([
+                f" same => n,Set(DIALTARGETS={base})",
+                f' same => n,ExecIf($["${{PJSIP_DIAL_CONTACTS(webrtc-{number})}}"!=""]'
+                f"?Set(DIALTARGETS={with_browser}))",
+                ' same => n,GotoIf($["${DIALTARGETS}"=""]?unavailable)',
+                " same => n,Dial(${DIALTARGETS},30)",
+                " same => n,Hangup()",
+                " same => n(unavailable),Playback(all-circuits-busy-now)",
+                " same => n,Hangup()",
+            ])
+        else:
+            lines.extend([
+                f" same => n,Dial({'&'.join(targets)},30)", " same => n,Hangup()",
+            ])
     if country_code == "GB":
         lines.extend([
             "[tomos-country-outbound]",
