@@ -185,7 +185,17 @@ fi
 
 install -d -o root -g tomos -m 0750 /etc/tomos-sipserver
 API_TOKEN="$(openssl rand -hex 32)"
-printf 'TOMOS_API_TOKEN=%s\nTOMOS_ADMIN_USERNAME=%s\nTOMOS_ADMIN_PASSWORD=%s\n' "$API_TOKEN" "$ADMIN_USERNAME" "$ADMIN_PASSWORD" > /etc/tomos-sipserver/api.env
+# Only the token and the administrator account are rewritten here. Every other
+# TOMOS_* line names an operator setting (the AI phone line, tailnet hosting,
+# cookie flags), and dropping them on upgrade silently disabled those features.
+PRESERVED_ENV=""
+if [[ -r /etc/tomos-sipserver/api.env ]]; then
+  PRESERVED_ENV="$(sed -nE '/^TOMOS_(API_TOKEN|ADMIN_USERNAME|ADMIN_PASSWORD)=/d; /^TOMOS_[A-Z0-9_]+=/p' /etc/tomos-sipserver/api.env)"
+fi
+{
+  printf 'TOMOS_API_TOKEN=%s\nTOMOS_ADMIN_USERNAME=%s\nTOMOS_ADMIN_PASSWORD=%s\n' "$API_TOKEN" "$ADMIN_USERNAME" "$ADMIN_PASSWORD"
+  if [[ -n "$PRESERVED_ENV" ]]; then printf '%s\n' "$PRESERVED_ENV"; fi
+} > /etc/tomos-sipserver/api.env
 chown root:tomos /etc/tomos-sipserver/api.env
 chmod 0640 /etc/tomos-sipserver/api.env
 printf '%s\n' "$API_TOKEN" > /root/tomos-sip-api-token.txt
