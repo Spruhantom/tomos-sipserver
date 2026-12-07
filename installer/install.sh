@@ -249,9 +249,21 @@ systemctl daemon-reload
 systemctl enable asterisk.service
 systemctl restart asterisk.service
 
-if ! systemctl is-active --quiet asterisk.service; then
+# systemd reports the unit active as soon as the binary starts, but Asterisk
+# creates its control socket a moment later. Wait until the CLI answers, then
+# let the health check run, so a fresh install does not fail on that gap.
+log "Waiting for Asterisk to accept CLI commands."
+asterisk_ready=0
+for _ in $(seq 1 60); do
+  if systemctl is-active --quiet asterisk.service && asterisk -rx 'core show uptime' >/dev/null 2>&1; then
+    asterisk_ready=1
+    break
+  fi
+  sleep 1
+done
+if [[ "$asterisk_ready" -ne 1 ]]; then
   journalctl -u asterisk.service -n 80 --no-pager >&2 || true
-  die "Asterisk failed to start. Review the backup in $BACKUP_DIR and service logs."
+  die "Asterisk did not become ready within 60 seconds. Review the backup in $BACKUP_DIR and service logs."
 fi
 systemctl enable --now tomos-sipserver.service
 /usr/local/sbin/tomos-sipserver-check
