@@ -7,10 +7,10 @@ dialplan answers the AI extension and runs
     AudioSocket(${UUID()},127.0.0.1:9092)
 
 The bridge hears the caller, transcribes locally with faster-whisper, asks the
-local llama.cpp server for a reply, speaks it with the TomOS AI Piper endpoint
-and streams the result back down the call.
-
-Everything runs on the loopback interface; no audio leaves the machine.
+TomOS AI backend for a reply (Google Gemini by default, or any provider that
+backend offers), speaks it with the local Piper endpoint and streams the result
+back down the call. Recognised speech and speech synthesis stay on the machine;
+only the question and answer text go to the chosen chat provider.
 """
 from __future__ import annotations
 
@@ -75,13 +75,20 @@ def post_json(url: str, payload: dict, timeout: float) -> bytes:
 class AiLine:
     """The speech and language half: transcribe, ask the local model, speak."""
 
-    def __init__(self, whisper_model: str, llm_url: str, llm_model: str, tts_url: str,
-                 voice_id: str, greeting: str, http_timeout: float = 45.0,
+    def __init__(self, whisper_model: str, chat_url: str, provider: str, model: str,
+                 tts_url: str, voice_id: str, greeting: str,
+                 fallback_url: str = "http://127.0.0.1:8081/v1/chat/completions",
+                 fallback_model: str = "gemma-3-1b-it-Q3_K_L.gguf",
+                 http_timeout: float = 45.0, provider_timeout: float = 10.0,
                  whisper_threads: int = 4):
         from faster_whisper import WhisperModel
 
-        self.llm_url = llm_url
-        self.llm_model = llm_model
+        self.chat_url = chat_url
+        self.provider = provider
+        self.chat_model = model
+        self.fallback_url = fallback_url
+        self.fallback_model = fallback_model
+        self.provider_timeout = provider_timeout
         self.tts_url = tts_url
         self.voice_id = voice_id
         self.greeting = greeting
@@ -100,19 +107,57 @@ class AiLine:
         return " ".join(segment.text.strip() for segment in segments).strip()
 
     def ask(self, question: str) -> str:
+        """Answer with the chosen provider, or the local model if it fails.
+
+        A rate limit, an outage or a retired model name must not leave the caller
+        with an apology, so any primary failure falls back to llama.cpp on the
+        same machine.
+        """
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": question},
+        ]
+        started = time.monotonic()
+        try:
+            reply = self._ask_provider(messages)
+        except Exception as error:
+            LOGGER.warning("%s failed (%s); answering with the local model instead",
+                           self.provider, error)
+            reply = self._ask_local(messages)
+        LOGGER.info("model replied in %.2fs", time.monotonic() - started)
+        return reply
+
+    def _ask_provider(self, messages: list[dict]) -> str:
         payload = {
-            "model": self.llm_model,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": question},
-            ],
-            "max_tokens": 80,
+            "provider": self.provider,
+            "model": self.chat_model,
+            "messages": messages,
             "temperature": 0.6,
         }
-        started = time.monotonic()
-        body = json.loads(post_json(self.llm_url, payload, self.http_timeout))
-        LOGGER.info("model replied in %.2fs", time.monotonic() - started)
-        return body["choices"][0]["message"]["content"].strip()
+        body = json.loads(post_json(self.chat_url, payload, self.provider_timeout))
+        return self._reply_text(body, f"the {self.provider} provider")
+
+    def _ask_local(self, messages: list[dict]) -> str:
+        payload = {
+            "model": self.fallback_model,
+            "messages": messages,
+            "temperature": 0.6,
+            "max_tokens": 80,
+        }
+        body = json.loads(post_json(self.fallback_url, payload, self.http_timeout))
+        return self._reply_text(body, "the local model")
+
+    @staticmethod
+    def _reply_text(body: object, source: str) -> str:
+        try:
+            content = body["choices"][0]["message"]["content"]  # type: ignore[index]
+        except (KeyError, IndexError, TypeError) as error:
+            detail = body.get("detail") if isinstance(body, dict) else body
+            raise RuntimeError(f"unexpected reply from {source}: {detail}") from error
+        text = str(content).strip()
+        if not text:
+            raise RuntimeError(f"empty reply from {source}")
+        return text
 
     def speak(self, text: str) -> np.ndarray:
         blob = post_json(self.tts_url, {"text": text, "voice_id": self.voice_id},
@@ -249,9 +294,11 @@ class Session:
 
 def build_line(args: argparse.Namespace) -> AiLine:
     return AiLine(
-        whisper_model=args.whisper_model, llm_url=args.llm_url, llm_model=args.llm_model,
-        tts_url=args.tts_url, voice_id=args.voice_id, greeting=args.greeting,
-        http_timeout=args.http_timeout, whisper_threads=args.whisper_threads,
+        whisper_model=args.whisper_model, chat_url=args.chat_url, provider=args.provider,
+        model=args.model, tts_url=args.tts_url, voice_id=args.voice_id,
+        greeting=args.greeting, fallback_url=args.fallback_url,
+        fallback_model=args.fallback_model, http_timeout=args.http_timeout,
+        provider_timeout=args.provider_timeout, whisper_threads=args.whisper_threads,
     )
 
 
@@ -263,7 +310,12 @@ async def serve(args: argparse.Namespace) -> None:
     # as a long silence after their first sentence.
     started = time.monotonic()
     await loop.run_in_executor(None, line.transcribe, np.zeros(SAMPLE_RATE, dtype=np.int16))
-    await loop.run_in_executor(None, line.ask, "Hello.")
+    try:
+        # The chat provider is remote, so a warm-up failure must not stop the line
+        # from answering; the caller only loses the first-turn head start.
+        await loop.run_in_executor(None, line.ask, "Hello.")
+    except Exception:
+        LOGGER.warning("chat warm-up failed; the first reply may be slower", exc_info=True)
     greeting = await loop.run_in_executor(None, line.speak, line.greeting)
     LOGGER.info("pipeline warmed in %.1fs; greeting is %.1fs of audio",
                 time.monotonic() - started, greeting.size / SAMPLE_RATE)
@@ -324,8 +376,16 @@ def main() -> int:
                         help="AudioSocket TCP address to listen on")
     parser.add_argument("--whisper-model", default="tiny.en")
     parser.add_argument("--whisper-threads", type=int, default=4)
-    parser.add_argument("--llm-url", default="http://127.0.0.1:8081/v1/chat/completions")
-    parser.add_argument("--llm-model", default="gemma-3-1b-it-Q3_K_L.gguf")
+    parser.add_argument("--chat-url", default="http://127.0.0.1:8000/api/chat",
+                        help="TomOS AI backend chat endpoint")
+    parser.add_argument("--provider", default="gemini",
+                        help="chat provider: gemini, openai, ollama, lm-studio, llama.cpp")
+    parser.add_argument("--model", default="gemini-flash-lite-latest")
+    parser.add_argument("--provider-timeout", type=float, default=10.0,
+                        help="seconds to wait for the provider before using the local model")
+    parser.add_argument("--fallback-url", default="http://127.0.0.1:8081/v1/chat/completions",
+                        help="local OpenAI-compatible endpoint used when the provider fails")
+    parser.add_argument("--fallback-model", default="gemma-3-1b-it-Q3_K_L.gguf")
     parser.add_argument("--tts-url", default="http://127.0.0.1:8000/api/voice/piper/speak")
     parser.add_argument("--voice-id", default="en/en_GB/alan/medium/en_GB-alan-medium")
     parser.add_argument("--greeting",
