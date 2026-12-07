@@ -59,12 +59,16 @@ def render_pjsip(extensions: list[tuple[str, str]],
             f"[auth-{number}]", "type=auth", "auth_type=userpass",
             f"username={number}", f"password={secret}", "",
         ])
+    # G.711 is offered first on purpose. The browser can speak PCMU/PCMA, deskphones
+    # speak only those, and a stock Asterisk has no codec_opus translator, so opus
+    # first negotiated opus into the PBX and then failed to reach an alaw phone with
+    # "Unable to find a codec translation path: (opus) -> (alaw)".
     for number, secret in (webrtc_extensions or []):
         lines.extend([
             f"[webrtc-{number}]", "type=endpoint", "transport=transport-wss",
             f"auth=webrtc-auth-{number}", f"aors=webrtc-{number}",
             "context=tomos-internal", f"callerid=TomOS Web Phone <{number}>",
-            "identify_by=username,auth_username", "disallow=all", "allow=opus,alaw,ulaw", "webrtc=yes",
+            "identify_by=username,auth_username", "disallow=all", "allow=ulaw,alaw,opus", "webrtc=yes",
             "media_encryption=dtls", "dtls_auto_generate_cert=yes",
             "use_avpf=yes", "ice_support=yes", "rtcp_mux=yes",
             "media_use_received_transport=yes", "direct_media=no",
