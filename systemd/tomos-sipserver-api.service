@@ -10,10 +10,13 @@ Type=simple
 User=tomos
 Group=tomos
 WorkingDirectory=/opt/tomos-sipserver/app
+# Loopback by default; set TOMOS_BIND_HOST in api.env (for example to the
+# Tailscale address or 0.0.0.0) to serve the dashboard on other interfaces.
+Environment=TOMOS_BIND_HOST=127.0.0.1
 EnvironmentFile=/etc/tomos-sipserver/api.env
 Environment=TOMOS_DB_PATH=/var/lib/tomos-sipserver/extensions.db
 Environment=TOMOS_CDR_DB_PATH=/var/lib/tomos-sipserver/cdr/cdr.db
-ExecStart=/opt/tomos-sipserver/venv/bin/uvicorn tomos_sipserver.api:create_app --factory --host 127.0.0.1 --port 8001 --workers 1
+ExecStart=/opt/tomos-sipserver/venv/bin/uvicorn tomos_sipserver.api:create_app --factory --host ${TOMOS_BIND_HOST} --port 8001 --workers 1
 Restart=on-failure
 RestartSec=5
 UMask=0077
